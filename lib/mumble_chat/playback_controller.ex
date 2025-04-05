@@ -241,7 +241,7 @@ defmodule MumbleChat.PlaybackController do
     end
   end
 
-  # Recursive function to stream chunks of the file
+  # Recursive function to stream chunks of the file with proper timing
   defp stream_chunks(
          file,
          position,
@@ -249,17 +249,49 @@ defmodule MumbleChat.PlaybackController do
          chunk_size,
          target,
          controller_pid,
-         paused \\ false
+         paused \\ false,
+         sequence \\ 0,
+         sequence_start_time \\ nil,
+         sequence_last_time \\ nil
        ) do
+    # Initialize timing if not provided
+    sequence_start_time = sequence_start_time || System.system_time(:millisecond)
+    sequence_last_time = sequence_last_time || sequence_start_time
+    current_time = System.system_time(:millisecond)
+
     # Check for control messages
     receive do
       :pause ->
         # Pause playback by recursing with paused flag
-        stream_chunks(file, position, file_size, chunk_size, target, controller_pid, true)
+        stream_chunks(
+          file,
+          position,
+          file_size,
+          chunk_size,
+          target,
+          controller_pid,
+          true,
+          sequence,
+          sequence_start_time,
+          sequence_last_time
+        )
 
       :resume ->
-        # Resume playback
-        stream_chunks(file, position, file_size, chunk_size, target, controller_pid, false)
+        # Resume playback with timing reset
+        new_start_time = System.system_time(:millisecond)
+
+        stream_chunks(
+          file,
+          position,
+          file_size,
+          chunk_size,
+          target,
+          controller_pid,
+          false,
+          sequence,
+          new_start_time,
+          new_start_time
+        )
 
       :stop ->
         # Stop playback
@@ -267,74 +299,96 @@ defmodule MumbleChat.PlaybackController do
         :stopped
     after
       0 ->
-        # No control message, continue with playback
+        # No control message, handle playback
         if paused do
           # If paused, wait a bit and check again for control messages
           Process.sleep(100)
-          stream_chunks(file, position, file_size, chunk_size, target, controller_pid, paused)
+
+          stream_chunks(
+            file,
+            position,
+            file_size,
+            chunk_size,
+            target,
+            controller_pid,
+            paused,
+            sequence,
+            sequence_start_time,
+            sequence_last_time
+          )
         else
-          # Read the next chunk
-          case IO.binread(file, chunk_size) do
-            data when is_binary(data) and byte_size(data) > 0 ->
-              # Create and send audio packet
-              packet = create_audio_packet(data, target)
-              send_audio_packet(packet)
+          # Time to send a packet?
+          if sequence_last_time + MumbleChat.Client.audio_per_packet() <= current_time do
+            # Read the next chunk
+            case IO.binread(file, chunk_size) do
+              data when is_binary(data) and byte_size(data) > 0 ->
+                # Calculate new sequence and timing
+                {new_sequence, new_last_time, new_start_time} =
+                  MumbleChat.Client.calculate_sequence_timing(
+                    sequence,
+                    sequence_start_time,
+                    sequence_last_time,
+                    current_time
+                  )
 
-              # Update position
-              new_position = position + byte_size(data)
-              progress_percentage = Float.round(new_position / file_size * 100, 1)
+                # Log the sequence information
+                Logger.debug("PlaybackController sending packet with sequence: #{new_sequence}")
 
-              # Send position update every ~5% or at least every 1MB
-              if rem(round(progress_percentage), 5) == 0 or new_position - position >= 1_000_000 do
-                send(controller_pid, {:position_update, new_position})
-              end
+                # Create and send audio packet with sequence
+                packet =
+                  MumbleChat.Client.create_audio_packet_with_sequence(data, target, new_sequence)
 
-              # Add a small delay for rate control
-              Process.sleep(20)
+                MumbleChat.Client.send_audio_packet(packet)
 
-              # Continue with next chunk
-              stream_chunks(
-                file,
-                new_position,
-                file_size,
-                chunk_size,
-                target,
-                controller_pid,
-                paused
-              )
+                # Update position
+                new_position = position + byte_size(data)
+                progress_percentage = Float.round(new_position / file_size * 100, 1)
 
-            _ ->
-              # End of file or error
-              File.close(file)
-              :done
+                # Send position update every ~5% or at least every 1MB
+                if rem(round(progress_percentage), 5) == 0 or new_position - position >= 1_000_000 do
+                  send(controller_pid, {:position_update, new_position})
+                end
+
+                # Wait a small amount of time before next read
+                Process.sleep(5)
+
+                # Continue with next chunk
+                stream_chunks(
+                  file,
+                  new_position,
+                  file_size,
+                  chunk_size,
+                  target,
+                  controller_pid,
+                  paused,
+                  new_sequence,
+                  new_start_time,
+                  new_last_time
+                )
+
+              _ ->
+                # End of file or error
+                File.close(file)
+                :done
+            end
+          else
+            # Not time to send a packet yet
+            Process.sleep(5)
+
+            stream_chunks(
+              file,
+              position,
+              file_size,
+              chunk_size,
+              target,
+              controller_pid,
+              paused,
+              sequence,
+              sequence_start_time,
+              sequence_last_time
+            )
           end
         end
     end
-  end
-
-  # Create audio packet with proper header
-  defp create_audio_packet(data, target) do
-    # This should match the implementation in MumbleChat.Client
-    # 4 for OPUS in 3 most significant bits + target in 5 least significant bits
-    header = Bitwise.bor(Bitwise.bsl(4, 5), Bitwise.band(target, 0x1F))
-    <<header::size(8), data::binary>>
-  end
-
-  # Send audio packet to Mumble
-  defp send_audio_packet(packet) do
-    # Use the MumbleChat.Client to send the packet
-    # Same as @max_audio_packet_size in MumbleChat.Client
-    max_size = 1020
-
-    # Ensure packet doesn't exceed maximum size
-    packet =
-      if byte_size(packet) > max_size do
-        binary_part(packet, 0, max_size)
-      else
-        packet
-      end
-
-    # Send through client
-    MumbleChat.Client.send_audio_packet(packet)
   end
 end
