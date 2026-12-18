@@ -114,10 +114,10 @@ defmodule MediaDownloader do
     filename = Path.basename(wav_path, Path.extname(wav_path))
     opus_path = Path.join(@opus_dir, "#{filename}.opus")
 
-    # Use the AudioEncoder to convert the file
+    # Use the MembraneAudioEncoder to convert the file
     Logger.info("Converting WAV to Opus: #{wav_path} -> #{opus_path}")
 
-    case AudioEncoder.encode_to_opus(wav_path, opus_path) do
+    case MembraneAudioEncoder.encode_to_opus(wav_path, opus_path) do
       {:ok, output_path} ->
         # Optionally clean up the WAV file to save space
         File.rm(wav_path)

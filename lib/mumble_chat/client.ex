@@ -39,7 +39,6 @@ defmodule MumbleChat.Client do
   ```
   """
 
-  use Bitwise
   use GenServer
   require Logger
   import Bitwise
@@ -300,6 +299,49 @@ defmodule MumbleChat.Client do
     # Execute the callback with the current state
     callback.(state)
     {:reply, :ok, state}
+  end
+
+  @doc false
+  def handle_call(:get_udp_connection, _from, %{socket: socket} = state) when socket != nil do
+    # Need to create or get the UDP socket for the Mumble server
+    # For now, we'll use the same TCP socket, but in a real implementation
+    # you would set up a proper UDP socket to the server
+
+    # Get the server info from the connection or environment
+    host = System.get_env("MUMBLE_HOST") || @default_host
+    port = (System.get_env("MUMBLE_PORT") || @default_port) |> to_string() |> String.to_integer()
+
+    # Create a UDP socket
+    {:ok, udp_socket} = :gen_udp.open(0, [:binary, active: false])
+
+    # Convert host to IP if it's a hostname
+    {:ok, ip_address} =
+      case :inet.parse_address(String.to_charlist(host)) do
+        {:ok, ip} -> {:ok, ip}
+        {:error, _} -> :inet.getaddr(String.to_charlist(host), :inet)
+      end
+
+    {:reply, {:ok, udp_socket, ip_address, port}, state}
+  end
+
+  @doc false
+  def handle_call(:get_udp_connection, _from, state) do
+    {:reply, {:error, :not_connected}, state}
+  end
+
+  @doc """
+  Gets the UDP connection information needed for the MumbleOpusSink.
+
+  This provides the socket, server IP, and server port that are
+  needed to establish a connection to the Mumble server from MumbleOpusSink.
+
+  ## Returns
+
+  - `{:ok, socket, server_ip, server_port}` - Connection info on success
+  - `{:error, reason}` when not connected
+  """
+  def get_udp_connection do
+    GenServer.call(__MODULE__, :get_udp_connection)
   end
 
   #

@@ -22,15 +22,21 @@ defmodule MumbleChat.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      # Keep both libraries
-      # Original protobuf library
+      # Protobuf libraries
       {:protobuf, "~> 0.8.0"},
-      # Alternative protobuf library
       {:protox, "~> 1.6"},
+
       # SSL verification
       {:ssl_verify_fun, "~> 1.1"},
+
       # JSON handling
-      {:jason, "~> 1.2"}
+      {:jason, "~> 1.2"},
+
+      # Membrane framework for multimedia processing
+      {:membrane_core, "~> 1.0"},
+      {:membrane_opus_plugin, "~> 0.20.5"},
+      {:membrane_file_plugin, "~> 0.16.0"},
+      {:membrane_ffmpeg_swresample_plugin, "~> 0.20.2"}
     ]
   end
 end
